@@ -1740,14 +1740,41 @@
         <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">输入替换后的新文字（支持多行）：</div>
         <textarea id="rtTextInput" rows="2" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--panel-2);color:var(--text);font-size:13px;resize:vertical;outline:none;" placeholder="例如：02671788/1 或 375"></textarea>
       </div>
-      <div class="row" style="justify-content:space-between;gap:8px;font-size:11.5px;">
-        <label class="row" style="gap:4px;">字体
-          <select class="sel-input" id="rtFontSel" style="width:128px;height:26px;font-size:11.5px;">
-            <option value='Arial, Helvetica, "PingFang SC", "Microsoft YaHei", sans-serif'>无衬线 (Arial/黑体)</option>
-            <option value='"Times New Roman", "Songti SC", SimSun, serif'>衬线体 (Times/宋体)</option>
-            <option value='"Courier New", Menlo, monospace'>等宽字体 (编号/条码)</option>
+      <div class="row" style="justify-content:space-between;gap:6px;font-size:11.5px;flex-wrap:wrap;">
+        <label class="row" style="gap:4px;flex:1;min-width:170px;">字体
+          <select class="sel-input" id="rtFontSel" style="flex:1;height:26px;font-size:11.5px;">
+            <optgroup label="常用中文字体（系统内置）">
+              <option value='"PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", sans-serif'>苹方 / 微软雅黑（标准黑体）</option>
+              <option value='"SimHei", "Heiti SC", "STHeiti", sans-serif'>黑体 (SimHei / 华文黑体)</option>
+              <option value='"Source Han Sans SC", "Noto Sans SC", "PingFang SC", sans-serif'>思源黑体 (Noto Sans SC)</option>
+              <option value='"Alibaba PuHuiTi", "PingFang SC", "Microsoft YaHei", sans-serif'>阿里巴巴普惠体</option>
+              <option value='"Songti SC", "SimSun", "STSong", serif'>宋体 (SimSun / 华文宋体)</option>
+              <option value='"Source Han Serif SC", "Noto Serif SC", "Songti SC", serif'>思源宋体 (Noto Serif SC)</option>
+              <option value='"STFangsong", "FangSong", "Songti SC", serif'>仿宋 (FangSong)</option>
+              <option value='"Kaiti SC", "KaiTi", "STKaiti", serif'>楷体 (KaiTi)</option>
+              <option value='"STZhongsong", "Songti SC", serif'>华文中宋 (标题常用)</option>
+              <option value='"Yuanti SC", "YouYuan", "PingFang SC", sans-serif'>圆体 / 幼圆 (Yuanti)</option>
+              <option value='"Hiragino Sans GB", "PingFang SC", sans-serif'>冬青黑体 (Hiragino)</option>
+            </optgroup>
+            <optgroup label="外贸箱麦 / 工业标准英文字体">
+              <option value='Arial, Helvetica, "PingFang SC", sans-serif'>Arial / Helvetica（标准）</option>
+              <option value='"Arial Narrow", "Helvetica Condensed", Arial, sans-serif'>Arial Narrow（箱麦窄体）</option>
+              <option value='"Helvetica Neue", Helvetica, Arial, sans-serif'>Helvetica Neue</option>
+              <option value='Impact, "Arial Black", sans-serif'>Impact / 粗黑麦头字</option>
+              <option value='"DIN Condensed", "Arial Narrow", sans-serif'>DIN Condensed（工业窄体）</option>
+              <option value='Verdana, Geneva, sans-serif'>Verdana</option>
+              <option value='Tahoma, Geneva, sans-serif'>Tahoma</option>
+              <option value='"Times New Roman", "Songti SC", SimSun, serif'>Times New Roman（衬线）</option>
+              <option value='"Courier New", Menlo, monospace'>Courier New（等宽编号/条码）</option>
+            </optgroup>
+            <optgroup label="已导入的自定义 / 本机字体" id="rtCustomFontGroup"></optgroup>
           </select>
         </label>
+        <button class="mini-btn" id="btnImportFont" title="从电脑导入任意 .ttf / .otf / .woff2 字体文件（支持批量多选并永久记住）">+ 导入字体</button>
+        <button class="mini-btn" id="btnScanLocalFonts" title="一键读取本机已安装的全部中英文字体（Chrome/Edge 支持）">扫描本机</button>
+        <input type="file" id="fileFontInput" accept=".ttf,.otf,.woff,.woff2" multiple hidden />
+      </div>
+      <div class="row" style="justify-content:space-between;gap:8px;font-size:11.5px;">
         <label class="row" style="gap:4px;">字号
           <input type="number" class="num-input" id="rtSizeInput" value="22" min="8" max="240" style="width:54px;" />
         </label>
@@ -10709,6 +10736,105 @@
     if (isTyping(e)) return;
     if (e.key.toLowerCase() === 'l' && !e.metaKey && !e.ctrlKey) { e.preventDefault(); startLocalComparePick(); }
     if (e.key === 'Escape' && S.pro.lcPicking) { S.pro.lcPicking = false; S.pro.lcDraft = null; scheduleRender(); }
+  });
+
+  // ==================== 22. 自定义字体永久导入 (IndexedDB) + 本机字体一键扫描 ====================
+  const FONT_DB_NAME = 'drawing_diff_pro_fonts_v1';
+  const rtCustomFontGroup = document.getElementById('rtCustomFontGroup');
+
+  function openFontDB() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(FONT_DB_NAME, 1);
+      req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('fonts')) req.result.createObjectStore('fonts', { keyPath: 'name' }); };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  function addCustomFontOption(familyName, labelText) {
+    const val = `"${familyName}", sans-serif`;
+    if (Array.from(rtFontSel.options).some(o => o.value === val)) return val;
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = labelText || familyName;
+    rtCustomFontGroup.appendChild(opt);
+    return val;
+  }
+
+  async function registerFontBuffer(familyName, arrayBuf, saveToDB = false) {
+    const face = new FontFace(familyName, arrayBuf);
+    await face.load();
+    document.fonts.add(face);
+    const val = addCustomFontOption(familyName, `★ ${familyName}`);
+    if (saveToDB) {
+      try {
+        const db = await openFontDB();
+        const tx = db.transaction('fonts', 'readwrite');
+        tx.objectStore('fonts').put({ name: familyName, data: arrayBuf });
+      } catch (e) {}
+    }
+    return val;
+  }
+
+  // 启动时自动恢复用户曾经导入过的全部自定义字体
+  (async () => {
+    try {
+      const db = await openFontDB();
+      const tx = db.transaction('fonts', 'readonly');
+      const req = tx.objectStore('fonts').getAll();
+      req.onsuccess = async () => {
+        for (const item of (req.result || [])) {
+          try { await registerFontBuffer(item.name, item.data, false); } catch (e) {}
+        }
+      };
+    } catch (e) {}
+  })();
+
+  // 切换字体时在改字输入框实时预览该字体效果
+  rtFontSel.addEventListener('change', () => { rtTextInput.style.fontFamily = rtFontSel.value; });
+  document.getElementById('btnImportFont').addEventListener('click', () => document.getElementById('fileFontInput').click());
+  document.getElementById('fileFontInput').addEventListener('change', async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    let lastVal = null, okCnt = 0;
+    for (const f of files) {
+      try {
+        const family = f.name.replace(/\.(ttf|otf|woff2?)$/i, '').replace(/["']/g, '');
+        const buf = await f.arrayBuffer();
+        lastVal = await registerFontBuffer(family, buf, true);
+        okCnt++;
+      } catch (err) { console.error('Font import failed:', f.name, err); }
+    }
+    if (lastVal) {
+      rtFontSel.value = lastVal;
+      rtTextInput.style.fontFamily = lastVal;
+      showToast(`已成功导入并永久保存 ${okCnt} 款自定义字体！`);
+    } else {
+      showToast('字体导入失败，请确认是有效的 .ttf / .otf / .woff2 文件');
+    }
+    e.target.value = '';
+  });
+
+  // 一键扫描本机全部已安装字体 (Chrome / Edge Local Font Access API)
+  document.getElementById('btnScanLocalFonts').addEventListener('click', async () => {
+    if (typeof window.queryLocalFonts !== 'function') {
+      showToast('当前浏览器不支持直接扫描系统字体，请点「+ 导入字体」选择 Mac 的 /System/Library/Fonts 或 ~/Library/Fonts 中的字体文件');
+      return;
+    }
+    try {
+      const fonts = await window.queryLocalFonts();
+      const seen = new Set();
+      let added = 0;
+      for (const f of fonts) {
+        if (!f.family || seen.has(f.family)) continue;
+        seen.add(f.family);
+        addCustomFontOption(f.family, f.family);
+        added++;
+      }
+      showToast(`已扫描并加载本机 ${added} 款字体到下拉列表！`);
+    } catch (err) {
+      showToast('未获得本机字体访问权限（请在浏览器弹窗中点允许，或使用「+ 导入字体」）');
+    }
   });
 
   // 动态同步 Pro 审图工具箱顶部位置，确保顶栏自动分栏换行时也绝不遮挡顶栏按钮
